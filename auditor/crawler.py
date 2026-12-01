@@ -15,7 +15,7 @@ from playwright.async_api import Browser
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
 from pydantic import BaseModel, Field
-from selectolax.parser import HTMLParser
+from selectolax.lexbor import LexborHTMLParser
 
 from auditor.browser import launch_browser
 
@@ -246,7 +246,7 @@ async def _fetch_sitemap_urls(client: httpx.AsyncClient, root: str) -> list[str]
     return LOC_RE.findall(resp.text)
 
 
-def _extract_main_text(tree: HTMLParser) -> str:
+def _extract_main_text(tree: LexborHTMLParser) -> str:
     body = tree.css_first("body")
     if body is None:
         return ""
@@ -257,7 +257,7 @@ def _extract_main_text(tree: HTMLParser) -> str:
     return text[:6000]
 
 
-def _extract_ctas(tree: HTMLParser) -> list[str]:
+def _extract_ctas(tree: LexborHTMLParser) -> list[str]:
     seen: list[str] = []
     for node in tree.css("button, a.btn, a.button, a[class*=cta], a[role=button], button[class*=cta]"):
         text = node.text(strip=True)
@@ -266,7 +266,7 @@ def _extract_ctas(tree: HTMLParser) -> list[str]:
     return seen[:15]
 
 
-def _extract_forms(tree: HTMLParser) -> list[dict]:
+def _extract_forms(tree: LexborHTMLParser) -> list[dict]:
     forms = []
     for form in tree.css("form"):
         fields = []
@@ -280,7 +280,7 @@ def _extract_forms(tree: HTMLParser) -> list[dict]:
     return forms
 
 
-def _extract_testimonials(tree: HTMLParser) -> list[str]:
+def _extract_testimonials(tree: LexborHTMLParser) -> list[str]:
     results: list[str] = []
     for keyword in TESTIMONIAL_KEYWORDS:
         for node in tree.css(f"[class*={keyword}], [id*={keyword}]"):
@@ -315,7 +315,7 @@ def _extract_contacts(html: str) -> dict:
     return contacts
 
 
-def _extract_schema_types(tree: HTMLParser) -> list[str]:
+def _extract_schema_types(tree: LexborHTMLParser) -> list[str]:
     types: list[str] = []
     for node in tree.css('script[type="application/ld+json"]'):
         try:
@@ -338,7 +338,7 @@ def _detect_platform(html: str) -> Optional[str]:
 
 
 def _extract_page_data(html: str, url: str, page_id: str) -> tuple[PageData, list[str]]:
-    tree = HTMLParser(html)
+    tree = LexborHTMLParser(html)
     title_node = tree.css_first("title")
     title = title_node.text(strip=True) if title_node else ""
     meta_node = tree.css_first("meta[name=description]")
