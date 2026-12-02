@@ -229,11 +229,48 @@ def test_check_unsupported_claims_is_case_insensitive():
     assert check_unsupported_claims("GARANTIDO em 24 horas", []) == ["garantido"]
 
 
+def test_check_unsupported_claims_flags_an_invented_discount_percentage():
+    assert check_unsupported_claims("Desconto de 20% já hoje", []) == ["20%"]
+
+
+def test_check_unsupported_claims_allows_a_percentage_literally_in_a_verified_quote():
+    quotes = ["Desconto de 20% em todos os tratamentos."]
+    assert check_unsupported_claims("Desconto de 20% já hoje", quotes) == []
+
+
+def test_check_unsupported_claims_flags_an_invented_price():
+    assert check_unsupported_claims("Consultas a partir de 49€", []) == ["49€"]
+
+
+def test_check_unsupported_claims_allows_a_price_literally_in_a_verified_quote_with_different_spacing():
+    quotes = ["Consultas a partir de 49 €."]
+    assert check_unsupported_claims("Consultas a partir de 49€", quotes) == []
+
+
+def test_check_unsupported_claims_flags_a_price_that_does_not_match_the_verified_amount():
+    """Um modelo pequeno/gratuito pode inventar um preço diferente do real - "120€" nunca
+    deve passar só porque o site tem "90€" verificado."""
+    quotes = ["Consultas a partir de 90€."]
+    assert check_unsupported_claims("Consultas a partir de 120€", quotes) == ["120€"]
+
+
+def test_check_unsupported_claims_never_duplicates_the_same_claim_found_twice():
+    result = check_unsupported_claims("20% de desconto - sim, 20% mesmo", [])
+    assert result == ["20%"]
+
+
 def test_validate_asset_marks_an_unsupported_superlative_as_unverified_and_invalid():
     result = validate_asset("O melhor serviço de sempre", max_len=90, verified_quotes=[])
     assert result.unverified is True
     assert result.valid is False
     assert any("não verificado no site" in issue for issue in result.issues)
+
+
+def test_validate_asset_marks_an_unsupported_price_as_unverified_and_invalid():
+    result = validate_asset("Consultas a partir de 49€", max_len=90, verified_quotes=[])
+    assert result.unverified is True
+    assert result.valid is False
+    assert any("49€" in issue for issue in result.issues)
 
 
 def test_validate_asset_accepts_a_superlative_grounded_in_a_verified_quote():

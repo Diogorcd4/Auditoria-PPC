@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Optional
 
@@ -34,6 +35,16 @@ UNSUPPORTED_SUPERLATIVES = [
     "líder", "lider", "melhor", "número 1", "numero 1", "nº 1", "n.º 1", "n.º1",
     "garantido", "garantida", "garantidos", "garantidas", "em tempo real",
 ]
+
+# Afirmações numéricas concretas (percentagens, preços) que um modelo pequeno/gratuito
+# inventa com facilidade (ex.: "20% de desconto", "a partir de 49€") quando o site nunca
+# disse isso - qualidade com modelos gratuitos: nunca confiar num número sem o verificar.
+PERCENTAGE_CLAIM_RE = re.compile(r"\d+(?:[.,]\d+)?\s?%")
+PRICE_CLAIM_RE = re.compile(r"€\s?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s?€|\d+(?:[.,]\d+)?\s?euros?\b", re.IGNORECASE)
+
+
+def _extract_numeric_claims(text: str) -> list[str]:
+    return PERCENTAGE_CLAIM_RE.findall(text) + PRICE_CLAIM_RE.findall(text)
 
 
 class AssetCheck(BaseModel):
@@ -73,11 +84,22 @@ def lint_pt_pt(text: str) -> list[str]:
 
 
 def check_unsupported_claims(text: str, verified_quotes: list[str]) -> list[str]:
-    """Superlativos/promessas sem base (secção E.2): só passam se a mesma palavra constar
-    literalmente numa citação das ofertas verificadas do site. Devolve as que faltam."""
+    """Superlativos/promessas sem base (secção E.2), e agora também percentagens/preços sem
+    base (ex.: um desconto ou preço inventado): só passam se constarem literalmente numa
+    citação das ofertas verificadas do site. Devolve as que faltam, sem duplicados."""
     lower = text.lower()
     combined_quotes = " ".join(q.lower() for q in verified_quotes)
-    return [term for term in UNSUPPORTED_SUPERLATIVES if term in lower and term not in combined_quotes]
+    combined_quotes_tight = re.sub(r"\s+", "", combined_quotes)
+
+    found: "OrderedDict[str, None]" = OrderedDict()
+    for term in UNSUPPORTED_SUPERLATIVES:
+        if term in lower and term not in combined_quotes:
+            found.setdefault(term, None)
+    for claim in _extract_numeric_claims(text):
+        claim_tight = re.sub(r"\s+", "", claim.lower())
+        if claim_tight not in combined_quotes_tight:
+            found.setdefault(claim.strip(), None)
+    return list(found.keys())
 
 
 def is_title_case(text: str, mode: str = "all_words") -> bool:
