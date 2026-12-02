@@ -432,3 +432,33 @@ async def test_test_ollama_endpoint_reports_unreachable_when_nothing_is_listenin
     data = resp.json()
     assert data["reachable"] is False
     assert data["models"] == []
+
+
+@pytest.mark.asyncio
+async def test_test_openai_compatible_endpoint_suggests_a_model_per_task(monkeypatch, client):
+    monkeypatch.setattr("auditor.appconfig.get_api_key", lambda: "fake-key")
+
+    async def fake_list_models(self):
+        return ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"]
+
+    from auditor.llm import OpenAICompatClient
+
+    monkeypatch.setattr(OpenAICompatClient, "list_models", fake_list_models)
+
+    resp = await client.get("/api/settings/test-openai-compatible")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["reachable"] is True
+    assert data["suggested_models_per_task"]["perfil"] == "gemini-2.5-flash"
+    assert data["suggested_models_per_task"]["anuncios"] == "gemini-2.5-flash-lite"
+
+
+@pytest.mark.asyncio
+async def test_test_openai_compatible_endpoint_reports_missing_api_key(monkeypatch, client):
+    monkeypatch.setattr("auditor.appconfig.get_api_key", lambda: "")
+
+    resp = await client.get("/api/settings/test-openai-compatible")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["reachable"] is False
+    assert "AUDITOR_API_KEY" in data["detail"]

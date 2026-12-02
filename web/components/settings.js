@@ -92,24 +92,28 @@ export async function renderSettings(root) {
     const label = openaiStatusRow.querySelector("span:last-child");
     dot.className = "dot";
     label.textContent = "A verificar…";
-    const { reachable, models, suggested_model, detail } = await testOpenAICompatible(openaiBaseUrlInput.value);
+    const { reachable, models, suggested_model, suggested_models_per_task, detail } = await testOpenAICompatible(openaiBaseUrlInput.value);
     if (reachable) {
       dot.classList.add("is-ok");
       label.textContent = `Ligado — ${models.length} modelo(s) disponível(is)`;
-      if (suggested_model) {
-        for (const task of TASKS) {
-          const select = modelSelects[task.key];
-          if (forceModel || !select.value) {
-            select.innerHTML = "";
-            select.appendChild(el("option", { value: suggested_model, selected: "selected" }, suggested_model));
-          }
+      for (const task of TASKS) {
+        const select = modelSelects[task.key];
+        const perTaskSuggestion = suggested_models_per_task?.[task.key] || suggested_model;
+        if (!(forceModel || !select.value) || !perTaskSuggestion) continue;
+        const current = select.value;
+        select.innerHTML = "";
+        select.appendChild(el("option", { value: "" }, "— escolher automaticamente —"));
+        for (const m of models) {
+          const isSuggested = m === perTaskSuggestion;
+          const selected = forceModel ? isSuggested : m === current || (isSuggested && !current);
+          select.appendChild(el("option", { value: m, selected: selected ? "selected" : undefined }, isSuggested ? `${m} (sugerido)` : m));
         }
       }
     } else {
       dot.classList.add("is-bad");
       label.textContent = detail || "Não foi possível ligar.";
     }
-    return { reachable, suggested_model };
+    return { reachable, suggested_model, suggested_models_per_task };
   }
   openaiTestBtn.addEventListener("click", () => refreshOpenAICompatibleStatus());
 
@@ -120,18 +124,24 @@ export async function renderSettings(root) {
     geminiPresetBtn.disabled = true;
     geminiPresetBtn.textContent = "A testar…";
     try {
-      const { reachable, suggested_model } = await refreshOpenAICompatibleStatus({ forceModel: true });
+      const { reachable, suggested_model, suggested_models_per_task } = await refreshOpenAICompatibleStatus({ forceModel: true });
       if (reachable) {
         taskBackendOverride = "openai_compatible";
-        if (!suggested_model) {
-          for (const task of TASKS) {
+        for (const task of TASKS) {
+          if (!(suggested_models_per_task?.[task.key] || suggested_model)) {
             const select = modelSelects[task.key];
             select.innerHTML = "";
             select.appendChild(el("option", { value: "gemini-flash-lite-latest", selected: "selected" }, "gemini-flash-lite-latest"));
           }
         }
       }
-      showToast(reachable ? `Gemini gratuito activado nas quatro tarefas${suggested_model ? ` — modelo: ${suggested_model}` : " — modelo: gemini-flash-lite-latest"}.` : "Não foi possível ligar ao Gemini. Verifique AUDITOR_API_KEY no .env.");
+      const perfilModel = suggested_models_per_task?.perfil || suggested_model || "gemini-flash-lite-latest";
+      const anunciosModel = suggested_models_per_task?.anuncios || suggested_model || "gemini-flash-lite-latest";
+      showToast(
+        reachable
+          ? `Gemini gratuito activado nas quatro tarefas — qualidade (perfil/termos): ${perfilModel}; volume (comunicação/anúncios): ${anunciosModel}.`
+          : "Não foi possível ligar ao Gemini. Verifique AUDITOR_API_KEY no .env."
+      );
     } finally {
       geminiPresetBtn.disabled = false;
       geminiPresetBtn.textContent = "Usar Gemini gratuito";

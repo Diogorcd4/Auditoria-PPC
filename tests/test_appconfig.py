@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from auditor.appconfig import load_config, save_config
+from auditor.appconfig import load_config, save_config, suggest_models_per_task
 
 
 def _write_yaml(path: Path, data: dict) -> None:
@@ -70,3 +70,52 @@ def test_config_round_trips_accented_pt_pt_text_without_mojibake(tmp_path):
     save_config({"app_name": "Já não é preciso conversão nenhuma"}, base)
 
     assert load_config(base)["app_name"] == "Já não é preciso conversão nenhuma"
+
+
+# ---------------------------------------------------------------------------
+# Sugestão de modelo por tarefa (qualidade com modelos gratuitos): perfil/termos usam o
+# "flash" normal (poucas chamadas, vale a pena a qualidade); análise/anúncios usam o
+# "flash-lite" (muitas chamadas, mantém a quota gratuita a durar). Nunca inventa um nome de
+# modelo - só escolhe entre os que a própria API devolveu.
+# ---------------------------------------------------------------------------
+
+
+def test_suggest_models_per_task_splits_quality_vs_volume_tasks():
+    models = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"]
+    suggestions = suggest_models_per_task(models)
+    assert suggestions["perfil"] == "gemini-2.5-flash"
+    assert suggestions["keywords"] == "gemini-2.5-flash"
+    assert suggestions["analise"] == "gemini-2.5-flash-lite"
+    assert suggestions["anuncios"] == "gemini-2.5-flash-lite"
+
+
+def test_suggest_models_per_task_prefers_a_latest_alias_over_a_dated_version():
+    models = ["gemini-1.5-flash-lite-001", "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-1.5-flash-002"]
+    suggestions = suggest_models_per_task(models)
+    assert suggestions["anuncios"] == "gemini-flash-lite-latest"
+    assert suggestions["perfil"] == "gemini-flash-latest"
+
+
+def test_suggest_models_per_task_falls_back_to_flash_when_no_lite_variant_exists():
+    models = ["gemini-2.5-flash", "gemini-2.5-pro"]
+    suggestions = suggest_models_per_task(models)
+    assert suggestions["anuncios"] == "gemini-2.5-flash"
+    assert suggestions["perfil"] == "gemini-2.5-flash"
+
+
+def test_suggest_models_per_task_falls_back_to_lite_when_no_plain_flash_variant_exists():
+    models = ["gemini-2.5-flash-lite", "gemini-2.5-pro"]
+    suggestions = suggest_models_per_task(models)
+    assert suggestions["perfil"] == "gemini-2.5-flash-lite"
+    assert suggestions["anuncios"] == "gemini-2.5-flash-lite"
+
+
+def test_suggest_models_per_task_returns_none_when_no_flash_model_exists_at_all():
+    suggestions = suggest_models_per_task(["gemini-2.5-pro"])
+    assert all(v is None for v in suggestions.values())
+
+
+def test_suggest_models_per_task_never_invents_a_model_not_in_the_list():
+    models = ["gemini-2.5-flash-lite"]
+    suggestions = suggest_models_per_task(models)
+    assert set(v for v in suggestions.values() if v) <= set(models)

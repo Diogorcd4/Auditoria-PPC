@@ -329,24 +329,27 @@ async def test_ollama(ollama_url: str = "") -> JSONResponse:
 @app.get("/api/settings/test-openai-compatible")
 async def test_openai_compatible(base_url: str = "") -> JSONResponse:
     """Used by the "Gemini gratuito" preset button in Definições: checks the key from .env
-    against the given (or default Gemini) base_url, and suggests the first Flash-Lite model
-    it finds (secção D.17). The API key itself never leaves the server."""
-    from auditor.appconfig import get_api_key
+    against the given (or default Gemini) base_url, and suggests a model per tarefa a partir
+    dos modelos que a própria API devolve - "flash" normal para perfil/keywords (poucas
+    chamadas, vale a pena a qualidade) e "flash-lite" para analise/anuncios (muitas chamadas,
+    mantém a quota gratuita a durar). A chave de API nunca sai do servidor."""
+    from auditor.appconfig import get_api_key, suggest_models_per_task
     from auditor.llm import OpenAICompatClient
 
     url = base_url or GEMINI_BASE_URL
     api_key = get_api_key()
     if not api_key:
-        return JSONResponse({"reachable": False, "models": [], "suggested_model": None, "detail": "AUDITOR_API_KEY não está definida no ficheiro .env."})
+        return JSONResponse({"reachable": False, "models": [], "suggested_model": None, "suggested_models_per_task": {}, "detail": "AUDITOR_API_KEY não está definida no ficheiro .env."})
 
     client = OpenAICompatClient(base_url=url, api_key=api_key)
     try:
         models = await client.list_models()
     except Exception as exc:  # noqa: BLE001 - surfaced to the UI, not a 500
-        return JSONResponse({"reachable": False, "models": [], "suggested_model": None, "detail": _format_error(exc)})
+        return JSONResponse({"reachable": False, "models": [], "suggested_model": None, "suggested_models_per_task": {}, "detail": _format_error(exc)})
 
-    suggested = next((m for m in models if "flash-lite" in m.lower()), None) or next((m for m in models if "flash" in m.lower()), None)
-    return JSONResponse({"reachable": True, "models": models, "suggested_model": suggested})
+    suggested_per_task = suggest_models_per_task(models)
+    suggested = suggested_per_task.get("anuncios") or next((m for m in models if "flash" in m.lower()), None)
+    return JSONResponse({"reachable": True, "models": models, "suggested_model": suggested, "suggested_models_per_task": suggested_per_task})
 
 
 @app.get("/api/prompts")

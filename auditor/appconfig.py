@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 
 import yaml
 from dotenv import load_dotenv
@@ -106,3 +107,35 @@ def build_llm_client_for_task(config: dict, task: str):
 
 def model_for_task(config: dict, task: str) -> str:
     return config["llm"].get("tasks", {}).get(task, {}).get("model", "") or ""
+
+
+# Tarefas com poucas chamadas por auditoria (secção "qualidade com modelos gratuitos"):
+# perfil extrai o perfil + as ofertas verificadas (2 chamadas), e keywords só pede a síntese
+# inferida (1 chamada, desde que as sementes passaram a ser derivadas em Python). Vale a pena
+# gastar aqui um modelo "flash" normal em vez do "flash-lite", porque o volume é baixo.
+QUALITY_FIRST_TASKS = ("perfil", "keywords")
+# analise corre uma vez por página analisada (até ao limite configurado) e anuncios faz
+# várias chamadas por template (lotes + rondas de correcção) - aqui o "flash-lite" mantém a
+# quota gratuita a durar sem gastar tudo numa só auditoria.
+HIGH_VOLUME_TASKS = ("analise", "anuncios")
+
+
+def _best_model_match(models: list[str], *, require: str, exclude: str = "") -> Optional[str]:
+    candidates = [m for m in models if require in m.lower() and (not exclude or exclude not in m.lower())]
+    if not candidates:
+        return None
+    # Prefere um alias "-latest" (nunca fica desactualizado) a uma versão com data fixa.
+    latest = [m for m in candidates if "latest" in m.lower()]
+    return (latest or candidates)[0]
+
+
+def suggest_models_per_task(models: list[str]) -> dict[str, Optional[str]]:
+    """A partir dos modelos que a própria API devolve (nunca um palpite nosso, nem um nome
+    fixo no código - a lista de modelos muda com demasiada frequência para isso), sugere um
+    modelo melhor para as tarefas de baixo volume e um mais barato/rápido para as de alto
+    volume, para tirar o máximo partido de um plano gratuito sem o esgotar numa só auditoria."""
+    lite = _best_model_match(models, require="flash-lite")
+    flash = _best_model_match(models, require="flash", exclude="lite")
+    quality_model = flash or lite
+    volume_model = lite or flash
+    return {task: quality_model for task in QUALITY_FIRST_TASKS} | {task: volume_model for task in HIGH_VOLUME_TASKS}
