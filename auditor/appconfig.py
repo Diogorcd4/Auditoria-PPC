@@ -54,19 +54,32 @@ def load_config(path: Path | str = CONFIG_PATH) -> dict:
         config = yaml.safe_load(f)
     local_path = _local_config_path(path)
     if local_path.exists():
-        with open(local_path, encoding="utf-8") as f:
-            local_config = yaml.safe_load(f) or {}
+        try:
+            with open(local_path, encoding="utf-8") as f:
+                local_config = yaml.safe_load(f) or {}
+        except yaml.YAMLError as exc:
+            # config.local.yaml corrompido (ex.: processo morto a meio de uma gravação
+            # anterior) nunca deve impedir a aplicação de arrancar - é exactamente o tipo de
+            # falha ("não arranca/crasha completamente") que motivou este pedido de correcção.
+            # Ignora-se o ficheiro local e segue-se só com os valores por defeito do config.yaml.
+            print(f"[appconfig] aviso: '{local_path}' está corrompido ({exc}) - a ignorar e a usar só os valores por defeito.")
+            local_config = {}
         config = _deep_merge(config, local_config)
     return config
 
 
 def save_config(config: dict, path: Path | str = CONFIG_PATH) -> None:
     """Grava sempre em config.local.yaml (nunca no config.yaml do repositório), para que as
-    definições do utilizador não se percam ao trocar o zip do projecto ou fazer git pull."""
+    definições do utilizador não se percam ao trocar o zip do projecto ou fazer git pull.
+    Escreve num ficheiro temporário e só depois substitui o destino (rename atómico), para que
+    um crash a meio da escrita nunca deixe config.local.yaml corrompido e impeça a aplicação de
+    voltar a arrancar."""
     local_path = _local_config_path(path)
     local_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(local_path, "w", encoding="utf-8") as f:
+    tmp_path = local_path.with_name(f"{local_path.name}.tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
         yaml.safe_dump(config, f, allow_unicode=True, sort_keys=False)
+    tmp_path.replace(local_path)
 
 
 def _build_client_for_backend(config: dict, backend: str):

@@ -72,6 +72,30 @@ def test_config_round_trips_accented_pt_pt_text_without_mojibake(tmp_path):
     assert load_config(base)["app_name"] == "Já não é preciso conversão nenhuma"
 
 
+def test_load_config_recovers_from_a_corrupted_config_local_yaml(tmp_path):
+    """Um config.local.yaml corrompido (ex.: processo morto a meio de uma gravação anterior)
+    nunca deve impedir a aplicação de arrancar - é exactamente o tipo de falha ("não
+    arranca/crasha completamente") que motivou o pedido de correcção original. Deve ignorar-se
+    o ficheiro local corrompido e seguir só com os valores por defeito do config.yaml."""
+    base = tmp_path / "config.yaml"
+    _write_yaml(base, {"app_name": "Auditor", "llm": {"backend": "ollama"}})
+    (tmp_path / "config.local.yaml").write_text("isto: não: é: yaml: válido: [", encoding="utf-8")
+
+    config = load_config(base)
+    assert config["app_name"] == "Auditor"
+    assert config["llm"]["backend"] == "ollama"
+
+
+def test_save_config_writes_atomically_leaving_no_tmp_file_behind(tmp_path):
+    base = tmp_path / "config.yaml"
+    _write_yaml(base, {"app_name": "Auditor"})
+
+    save_config({"app_name": "Nome Novo"}, base)
+
+    assert (tmp_path / "config.local.yaml").exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 # ---------------------------------------------------------------------------
 # Sugestão de modelo por tarefa (qualidade com modelos gratuitos): perfil/termos usam o
 # "flash" normal (poucas chamadas, vale a pena a qualidade); análise/anúncios usam o
