@@ -81,3 +81,26 @@ async def test_generate_json_works_with_mock_llm_client_fixture_routing(tmp_path
     client = MockLLMClient(fixtures={"analise": "thing.json"}, fixtures_dir=tmp_path)
     result = await generate_json(client, task="analise", system="s", prompt="p", schema_model=Thing)
     assert result == Thing(name="fixture", count=7)
+
+
+@pytest.mark.asyncio
+async def test_generate_json_ignores_chatty_commentary_with_its_own_braces_after_the_json():
+    """Um modelo pequeno/gratuito que ignora "devolve só o JSON" e acrescenta um comentário
+    com chavetas próprias (ex.: "{nota: ...}") não deve fazer o antigo regex guloso engolir
+    tudo até à ÚLTIMA chaveta do texto - isso rebentava a validação de um JSON perfeitamente
+    válido."""
+    client = _SequenceLLMClient(
+        ['Aqui está o JSON:\n{"name": "ok", "count": 5}\nEspero que ajude! {nota: isto não é json}']
+    )
+    result = await generate_json(client, task="thing", system="s", prompt="p", schema_model=Thing)
+    assert result == Thing(name="ok", count=5)
+    assert client.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_generate_json_handles_nested_objects_and_braces_inside_strings():
+    client = _SequenceLLMClient(
+        ['{"name": "usa \\"aspas\\" e { chaveta } dentro da string", "count": 1}']
+    )
+    result = await generate_json(client, task="thing", system="s", prompt="p", schema_model=Thing)
+    assert result.count == 1

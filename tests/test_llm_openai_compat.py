@@ -178,6 +178,34 @@ async def test_401_403_and_404_do_not_count_towards_the_per_minute_quota(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_empty_choices_becomes_a_clear_error_instead_of_a_raw_keyerror(monkeypatch):
+    """Um 200 sem "choices" (ex.: bloqueado pelos filtros de segurança do próprio modelo,
+    comum no Gemini gratuito) rebentava antes num KeyError em bruto e incompreensível -
+    deve tornar-se sempre numa mensagem PT-PT clara."""
+    _patch_transport(monkeypatch, lambda request: httpx.Response(200, json={"choices": []}))
+    client = OpenAICompatClient(base_url="https://example.test/v1", api_key="k")
+
+    with pytest.raises(RuntimeError) as excinfo:
+        await client.generate(system="s", prompt="p", model="m")
+    assert "não devolveu texto" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_null_content_becomes_a_clear_error_naming_the_finish_reason(monkeypatch):
+    _patch_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, json={"choices": [{"message": {"content": None}, "finish_reason": "safety"}]}
+        ),
+    )
+    client = OpenAICompatClient(base_url="https://example.test/v1", api_key="k")
+
+    with pytest.raises(RuntimeError) as excinfo:
+        await client.generate(system="s", prompt="p", model="m")
+    assert "safety" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
 async def test_5xx_is_retried_with_exponential_backoff(monkeypatch):
     slept = []
 

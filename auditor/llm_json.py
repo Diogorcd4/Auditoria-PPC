@@ -12,7 +12,6 @@ T = TypeVar("T", bound=BaseModel)
 
 FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 DELIMITED_JSON_RE = re.compile(r"<<<JSON\s*(.*?)\s*JSON>>>", re.DOTALL)
-JSON_BLOCK_RE = re.compile(r"\{.*\}|\[.*\]", re.DOTALL)
 
 PT_PT_INSTRUCTION = (
     "Escreve sempre em Português de Portugal (PT-PT), nunca em Português do Brasil (PT-BR). "
@@ -37,6 +36,41 @@ def wrap_site_content(text: str) -> str:
     )
 
 
+def _find_balanced_json(text: str) -> str | None:
+    """Scans for the first balanced `{...}`/`[...]` block, tracking string literals so a
+    brace inside a quoted value never throws off the depth count. A naive `\\{.*\\}` regex is
+    greedy and swallows everything up to the LAST `}` in the text - if a small/free model adds
+    any chatty remark with its own braces after the JSON (common when it ignores "devolve só o
+    JSON"), that over-match breaks validation on a response that was otherwise perfectly fine."""
+    start = next((i for i, ch in enumerate(text) if ch in "{["), None)
+    if start is None:
+        return None
+    open_char = text[start]
+    close_char = "}" if open_char == "{" else "]"
+    depth = 0
+    in_string = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == open_char:
+            depth += 1
+        elif ch == close_char:
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return None
+
+
 def _extract_json(text: str) -> str:
     delimited = DELIMITED_JSON_RE.search(text)
     if delimited:
@@ -44,9 +78,9 @@ def _extract_json(text: str) -> str:
     fenced = FENCED_JSON_RE.search(text)
     if fenced:
         return fenced.group(1).strip()
-    match = JSON_BLOCK_RE.search(text)
-    if match:
-        return match.group(0)
+    balanced = _find_balanced_json(text)
+    if balanced:
+        return balanced
     return text.strip()
 
 

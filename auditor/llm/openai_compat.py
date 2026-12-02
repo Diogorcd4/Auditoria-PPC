@@ -200,7 +200,21 @@ class OpenAICompatClient(LLMClient):
 
             self.request_count += 1
             data = resp.json()
-            content = data["choices"][0]["message"]["content"]
+            # Um 200 nem sempre traz texto: filtros de segurança do próprio modelo (comum no
+            # Gemini gratuito) ou um corte por limite de tokens podem devolver "choices" vazio
+            # ou "content" vazio/nulo. Sem esta verificação, isso rebentava mais tarde num
+            # KeyError/TypeError em bruto e impossível de entender (secção A.1).
+            choices = data.get("choices") or []
+            content = (choices[0].get("message") or {}).get("content") if choices else None
+            if not content:
+                finish_reason = choices[0].get("finish_reason", "desconhecido") if choices else "sem choices"
+                raise RuntimeError(
+                    f"O modelo '{model}' não devolveu texto (finish_reason='{finish_reason}'). "
+                    "Isto acontece sobretudo quando os filtros de segurança do próprio modelo "
+                    "bloqueiam a resposta, ou quando o limite de tokens de saída é atingido antes "
+                    "de gerar nada. Tente outra vez, reformule o conteúdo de origem, ou mude de "
+                    "modelo nas Definições."
+                )
             return LLMResponse(content=content, model=model, backend="openai_compatible", duration_seconds=time.monotonic() - start)
 
         raise RuntimeError(f"Falha a obter resposta do backend após {self.max_retries + 1} tentativas: {last_exc}")
