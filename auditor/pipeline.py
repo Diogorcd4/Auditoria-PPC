@@ -61,6 +61,30 @@ def _format_error(exc: BaseException) -> str:
     return f"{class_name}: {explanation}"
 
 
+def _read_json_safely(path: Path, default: Any) -> Any:
+    """Any JSON file this module reads back from disk (índice do histórico, auditorias
+    gravadas, checkpoints) must never crash the app just because it was left corrupted by an
+    interrupted write (processo morto a meio, disco cheio) - devolve `default` e avisa no
+    terminal em vez de deixar subir um JSONDecodeError em bruto."""
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        print(f"[pipeline] aviso: '{path}' está corrompido ou ilegível ({exc}) - a ignorar.")
+        return default
+
+
+def _write_json_atomically(path: Path, data: Any) -> None:
+    """Escreve num ficheiro temporário e só depois substitui o destino (rename atómico) - uma
+    escrita direta deixava uma janela em que um crash a meio (a mesma falha que levou a este
+    pedido de correcção) corrompia o index.json/audit.json/checkpoint para sempre."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f"{path.name}.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(path)
+
+
 class DependencyNotMetError(RuntimeError):
     """A step's prerequisite step didn't produce usable output (secção B.5)."""
 
@@ -140,19 +164,13 @@ class Checkpoints:
         return self.dir / f"{step}.json"
 
     def load(self, step: str) -> Optional[dict]:
-        p = self.path(step)
-        if not p.exists():
-            return None
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
-            # Um checkpoint corrompido (ex.: processo interrompido a meio da escrita) nunca
-            # deveria rebentar um --resume inteiro - trata-se como se o passo nunca tivesse
-            # sido concluído, e é recalculado como de costume.
-            return None
+        # Um checkpoint corrompido (ex.: processo interrompido a meio da escrita) nunca
+        # deveria rebentar um --resume inteiro - trata-se como se o passo nunca tivesse sido
+        # concluído, e é recalculado como de costume.
+        return _read_json_safely(self.path(step), None)
 
     def save(self, step: str, data: dict) -> None:
-        self.path(step).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_json_atomically(self.path(step), data)
 
 
 def _pages_for_tracking(pages: list[PageData], n: int) -> list[PageData]:
@@ -515,15 +533,13 @@ async def run_pipeline(
             yield PipelineEvent(step=step, status="done", data=result, duration_seconds=time.monotonic() - start)
 
     if "relatorio" in context:
-        (checkpoints.run_dir / "audit.json").write_text(
-            json.dumps(context["relatorio"], ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        _write_json_atomically(checkpoints.run_dir / "audit.json", context["relatorio"])
         _update_history_index(config.output_dir, domain, audit_id, context["relatorio"])
 
 
 def _update_history_index(output_dir: Path | str, domain: str, audit_id: str, report: dict) -> None:
     index_path = Path(output_dir) / "index.json"
-    entries = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else []
+    entries = _read_json_safely(index_path, [])
     entries = [e for e in entries if not (e.get("domain") == domain and e.get("audit_id") == audit_id)]
     entries.insert(
         0,
@@ -535,22 +551,15 @@ def _update_history_index(output_dir: Path | str, domain: str, audit_id: str, re
             "business_model": report["meta"]["business_model"],
         },
     )
-    index_path.parent.mkdir(parents=True, exist_ok=True)
-    index_path.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(index_path, entries)
 
 
 def load_saved_audit(output_dir: Path | str, domain: str, audit_id: str) -> Optional[dict]:
-    path = Path(output_dir) / domain / audit_id / "audit.json"
-    if not path.exists():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    return _read_json_safely(Path(output_dir) / domain / audit_id / "audit.json", None)
 
 
 def load_history(output_dir: Path | str) -> list[dict]:
-    index_path = Path(output_dir) / "index.json"
-    if not index_path.exists():
-        return []
-    return json.loads(index_path.read_text(encoding="utf-8"))
+    return _read_json_safely(Path(output_dir) / "index.json", [])
 
 
 def delete_saved_audit(output_dir: Path | str, domain: str, audit_id: str) -> bool:
@@ -563,9 +572,9 @@ def delete_saved_audit(output_dir: Path | str, domain: str, audit_id: str) -> bo
 
     index_path = Path(output_dir) / "index.json"
     if index_path.exists():
-        entries = json.loads(index_path.read_text(encoding="utf-8"))
+        entries = _read_json_safely(index_path, [])
         entries = [e for e in entries if not (e.get("domain") == domain and e.get("audit_id") == audit_id)]
-        index_path.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_json_atomically(index_path, entries)
 
     return existed
 

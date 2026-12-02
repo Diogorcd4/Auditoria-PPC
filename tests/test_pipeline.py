@@ -313,6 +313,44 @@ def test_load_history_save_and_delete_round_trip(tmp_path):
     assert delete_saved_audit(tmp_path, "example.pt", "run-1") is False
 
 
+def test_load_history_recovers_from_a_corrupted_index_json(tmp_path):
+    """Um index.json corrompido (ex.: processo morto a meio de uma escrita anterior) nunca
+    deve rebentar o histórico nem impedir que auditorias futuras lá fiquem registadas - trata-
+    se como se o histórico estivesse vazio, em vez de deixar subir um JSONDecodeError em bruto
+    (o mesmo tipo de falha corrigido no cache do crawler e nos checkpoints)."""
+    from auditor.pipeline import _update_history_index
+
+    index_path = tmp_path / "index.json"
+    index_path.write_text("isto não é JSON válido {", encoding="utf-8")
+
+    assert load_history(tmp_path) == []
+
+    report = {"meta": {"domain": "example.pt", "audited_at": "2026-01-01T00:00:00Z", "communication_score": 55, "business_model": "leads"}}
+    _update_history_index(tmp_path, "example.pt", "run-1", report)
+
+    history = load_history(tmp_path)
+    assert len(history) == 1
+    assert history[0]["audit_id"] == "run-1"
+
+
+def test_load_saved_audit_returns_none_for_a_corrupted_audit_json(tmp_path):
+    run_dir = tmp_path / "example.pt" / "run-1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "audit.json").write_text("isto não é JSON válido {", encoding="utf-8")
+
+    assert load_saved_audit(tmp_path, "example.pt", "run-1") is None
+
+
+def test_update_history_index_writes_atomically_leaving_no_tmp_file_behind(tmp_path):
+    from auditor.pipeline import _update_history_index
+
+    report = {"meta": {"domain": "example.pt", "audited_at": "2026-01-01T00:00:00Z", "communication_score": 55, "business_model": "leads"}}
+    _update_history_index(tmp_path, "example.pt", "run-1", report)
+
+    assert (tmp_path / "index.json").exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 def test_run_audit_sync_dry_run_prints_the_plan_without_running(capsys):
     run_audit_sync("example.pt", only=["crawl", "tracking"], dry_run=True)
     out = capsys.readouterr().out

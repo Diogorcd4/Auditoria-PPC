@@ -125,6 +125,27 @@ async def test_fetch_observed_terms_second_run_uses_cache_and_makes_no_requests(
 
 
 @pytest.mark.asyncio
+async def test_fetch_observed_terms_recovers_from_a_corrupted_cache_file(tmp_path):
+    """Um ficheiro de cache corrompido para uma query não deve rebentar nem perder as
+    restantes - é tratado como cache miss e essa query é refeita ao vivo."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        query = request.url.params.get("q")
+        return httpx.Response(200, json=[query, ["sugestão"]])
+
+    async with httpx.AsyncClient(transport=_mock_transport(handler)) as client:
+        await fetch_observed_terms(client, ["seed"], delay_seconds=0, cache_dir=tmp_path, use_alphabet=False)
+
+    for f in tmp_path.glob("*.json"):
+        f.write_text("isto não é JSON válido {", encoding="utf-8")
+
+    async with httpx.AsyncClient(transport=_mock_transport(handler)) as client:
+        terms_again = await fetch_observed_terms(client, ["seed"], delay_seconds=0, cache_dir=tmp_path, use_alphabet=False)
+
+    assert terms_again == ["sugestão"]
+
+
+@pytest.mark.asyncio
 async def test_fetch_observed_terms_alphabet_sweep_adds_26_queries_per_seed(tmp_path):
     seen_queries = []
 

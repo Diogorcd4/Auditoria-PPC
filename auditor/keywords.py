@@ -269,9 +269,17 @@ async def fetch_observed_terms(
 
         for query in queries:
             cache_file = cache_path / f"{hashlib.sha1(query.encode()).hexdigest()}.json"
+            suggestions = None
             if cache_file.exists():
-                suggestions = json.loads(cache_file.read_text(encoding="utf-8"))
-            else:
+                try:
+                    suggestions = json.loads(cache_file.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                    # Ficheiro de cache corrompido para esta query - trata-se como cache miss
+                    # e refaz-se só este pedido, em vez de deixar o erro subir e perder-se TODA
+                    # a camada de termos observados (que de outro modo seria apanhado só mais
+                    # acima, de forma muito mais grosseira, em build_keywords).
+                    suggestions = None
+            if suggestions is None:
                 print(f"[termos] pedido Autocomplete: '{query}'")
                 suggestions = await fetch_autocomplete(client, query)
                 cache_file.write_text(json.dumps(suggestions, ensure_ascii=False), encoding="utf-8")
