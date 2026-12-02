@@ -8,6 +8,7 @@ from auditor.pipeline import (
     PipelineConfig,
     STEPS,
     delete_saved_audit,
+    domain_of,
     find_resumable_audit_id,
     load_history,
     load_saved_audit,
@@ -169,6 +170,62 @@ async def test_run_pipeline_resume_skips_steps_with_an_existing_checkpoint(make_
     # a resumed step never emits "running" - it is loaded straight from its checkpoint
     assert not any(e.status == "running" for e in events)
     assert [e.step for e in events] == ["crawl", "tracking"]
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_resume_recovers_from_a_corrupted_checkpoint_file(make_site_server, tmp_path, browser):
+    """Um checkpoint corrompido (ex.: processo interrompido a meio da escrita) nunca deve
+    rebentar o --resume inteiro - o passo em causa deve simplesmente ser recalculado, como se
+    nunca tivesse ficado concluído."""
+    _write_site(tmp_path / "site")
+    base_url = make_site_server(tmp_path / "site")
+    llm = MockLLMClient(fixtures=FIXTURES)
+    output_dir = tmp_path / "output"
+    cache_dir = tmp_path / ".cache"
+
+    audit_id = "fixed-run-id-corrupt"
+    config = PipelineConfig(
+        url=base_url,
+        max_pages=3,
+        delay_seconds=0,
+        keyword_delay_seconds=0,
+        keyword_use_alphabet=False,
+        output_dir=output_dir,
+        cache_dir=cache_dir,
+        only=["crawl", "tracking"],
+        audit_id=audit_id,
+    )
+    async with httpx.AsyncClient(transport=_keyword_mock_transport()) as http_client:
+        async for _ in run_pipeline(config, llm, browser=browser, http_client=http_client):
+            pass
+
+    checkpoint_path = output_dir / domain_of(base_url) / audit_id / "checkpoints" / "crawl.json"
+    checkpoint_path.write_text("isto não é JSON válido {", encoding="utf-8")
+
+    resumed_config = PipelineConfig(
+        url=base_url,
+        max_pages=3,
+        delay_seconds=0,
+        keyword_delay_seconds=0,
+        keyword_use_alphabet=False,
+        output_dir=output_dir,
+        cache_dir=cache_dir,
+        only=["crawl", "tracking"],
+        audit_id=audit_id,
+        resume=True,
+    )
+    events = []
+    async with httpx.AsyncClient(transport=_keyword_mock_transport()) as http_client:
+        async for event in run_pipeline(resumed_config, llm, browser=browser, http_client=http_client):
+            events.append(event)
+
+    # o "crawl" (checkpoint corrompido) é recalculado - passa por "running"; o "tracking"
+    # (checkpoint intacto) continua a ser só carregado.
+    crawl_events = [e for e in events if e.step == "crawl"]
+    assert any(e.status == "running" for e in crawl_events)
+    assert any(e.status == "done" for e in crawl_events)
+    tracking_events = [e for e in events if e.step == "tracking"]
+    assert not any(e.status == "running" for e in tracking_events)
 
 
 @pytest.mark.asyncio

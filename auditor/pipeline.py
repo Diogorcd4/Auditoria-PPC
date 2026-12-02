@@ -141,7 +141,15 @@ class Checkpoints:
 
     def load(self, step: str) -> Optional[dict]:
         p = self.path(step)
-        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+        if not p.exists():
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            # Um checkpoint corrompido (ex.: processo interrompido a meio da escrita) nunca
+            # deveria rebentar um --resume inteiro - trata-se como se o passo nunca tivesse
+            # sido concluído, e é recalculado como de costume.
+            return None
 
     def save(self, step: str, data: dict) -> None:
         self.path(step).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
