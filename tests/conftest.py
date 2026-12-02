@@ -27,9 +27,10 @@ def _find_sandbox_chromium() -> str | None:
     if not base.is_dir():
         return None
     for entry in sorted(base.glob("chromium-*")):
-        candidate = entry / "chrome-linux" / "chrome"
-        if candidate.exists():
-            return str(candidate)
+        for sub in ("chrome-linux", "chrome-linux64"):
+            candidate = entry / sub / "chrome"
+            if candidate.exists():
+                return str(candidate)
     return None
 
 

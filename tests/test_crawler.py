@@ -226,6 +226,27 @@ async def test_crawl_caches_pages_to_disk(make_site_server, tmp_path, browser):
 
 
 @pytest.mark.asyncio
+async def test_crawl_recovers_from_a_corrupted_or_outdated_cache_file(make_site_server, tmp_path, browser):
+    """Um ficheiro de cache corrompido, ou escrito por uma versão antiga do PageData (ex.:
+    depois de uma actualização que lhe mude a forma), nunca deve rebentar o crawl todo -
+    deve ser tratado como cache miss e a página refeita ao vivo."""
+    _build_site(tmp_path)
+    base_url = make_site_server(tmp_path)
+    cache_dir = tmp_path / ".cache"
+
+    await crawl_site(base_url, max_pages=10, delay_seconds=0, cache_dir=cache_dir, browser=browser)
+    cached_files = list(cache_dir.rglob("*.json"))
+    assert cached_files
+
+    for f in cached_files:
+        f.write_text("isto não é JSON válido {", encoding="utf-8")
+
+    result = await crawl_site(base_url, max_pages=10, delay_seconds=0, cache_dir=cache_dir, browser=browser)
+    assert len(result.pages) > 0
+    assert result.errors == []
+
+
+@pytest.mark.asyncio
 async def test_crawl_extracts_structured_content(make_site_server, tmp_path, browser):
     _write(
         tmp_path / "index.html",

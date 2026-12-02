@@ -430,11 +430,15 @@ async def crawl_site(
                     continue
 
                 cache_file = cache_path / f"{hashlib.sha1(url.encode()).hexdigest()}.json"
+                page_data = links = None
                 if cache_file.exists() and not refresh:
-                    cached = json.loads(cache_file.read_text(encoding="utf-8"))
-                    page_data = PageData.model_validate(cached["page"])
-                    links = cached["links"]
-                else:
+                    try:
+                        cached = json.loads(cache_file.read_text(encoding="utf-8"))
+                        page_data = PageData.model_validate(cached["page"])
+                        links = cached["links"]
+                    except Exception:  # noqa: BLE001 - ficheiro de cache corrompido ou de uma versão antiga do PageData nunca deve rebentar o crawl todo: trata-se como cache miss e refaz-se o pedido
+                        page_data = links = None
+                if page_data is None:
                     try:
                         response = await bpage.goto(url, wait_until="load", timeout=20000)
                     except PlaywrightTimeoutError:
